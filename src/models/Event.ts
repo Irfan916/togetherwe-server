@@ -21,12 +21,14 @@ const eventSchema = new Schema({
   thumbnail: { type: String, required: true, trim: true },
   location: { type: String, required: true, trim: true },
   date: { type: Date, required: true },
+  endDate: { type: Date, required: true },
   creatorEmail: { type: String, required: true },
   attendees: [{ type: String }], // Array of user emails who joined
   expectedVolunteers: { type: Number, default: 50 }
 }, { timestamps: true });
 
 eventSchema.index({ date: 1 });
+eventSchema.index({ endDate: 1 });
 eventSchema.index({ creatorEmail: 1 });
 eventSchema.index({ attendees: 1 });
 

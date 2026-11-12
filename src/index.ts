@@ -26,10 +26,7 @@ app.use(express.json());
 
 // ---------- Helpers ----------
 
-const startOfToday = () => {
-  const now = new Date();
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-};
+const now = () => new Date();
 
 const parseDate = (value: unknown): Date | null => {
   if (typeof value !== 'string') return null;
@@ -63,6 +60,7 @@ type EventInput = {
   thumbnail?: string;
   location?: string;
   date?: Date;
+  endDate?: Date;
   expectedVolunteers?: number;
 };
 
@@ -71,7 +69,7 @@ const validateEventInput = (body: any, partial = false): { data?: EventInput; er
   const has = (key: string) => body?.[key] !== undefined;
 
   if (!partial) {
-    for (const key of ['title', 'description', 'eventType', 'thumbnail', 'location', 'date']) {
+    for (const key of ['title', 'description', 'eventType', 'thumbnail', 'location', 'date', 'endDate']) {
       if (!has(key) || body[key] === '') return { error: `${key} is required.` };
     }
   }
@@ -116,8 +114,19 @@ const validateEventInput = (body: any, partial = false): { data?: EventInput; er
   if (has('date')) {
     const eventDate = parseDate(body.date);
     if (!eventDate) return { error: 'Please provide a valid event date.' };
-    if (eventDate < startOfToday()) return { error: 'Event date must be in the future.' };
+    if (eventDate <= now()) return { error: 'Event date must be in the future.' };
     data.date = eventDate;
+  }
+
+  if (has('endDate')) {
+    const endDate = parseDate(body.endDate);
+    if (!endDate) return { error: 'Please provide a valid event end time.' };
+    data.endDate = endDate;
+  }
+
+  // When both are sent together (always on create) the end must come after the start
+  if (data.date && data.endDate && data.endDate <= data.date) {
+    return { error: 'Event end time must be after the start time.' };
   }
 
   if (has('expectedVolunteers')) {
@@ -146,7 +155,11 @@ app.post('/api/events', verifyToken, async (req: AuthRequest, res: Response) => 
     }
 
     // The creator always comes from the verified token, never from the request body
-    const newEvent = new Event({ ...data, creatorEmail: req.user!.email });
+    const newEvent = new Event({
+      ...data,
+      creatorEmail: req.user!.email,
+      creatorName: req.user!.name ?? '',
+    });
 
     await newEvent.save();
     res.status(201).json({ message: 'Event created successfully', event: newEvent });
@@ -158,7 +171,7 @@ app.post('/api/events', verifyToken, async (req: AuthRequest, res: Response) => 
 // Get Upcoming Events (home page, 6 most recent upcoming)
 app.get('/api/events/upcoming', async (req: Request, res: Response) => {
   try {
-    const events = await Event.find({ date: { $gte: startOfToday() } })
+    const events = await Event.find({ endDate: { $gte: now() } })
       .sort({ date: 1 })
       .limit(6);
 
@@ -173,7 +186,8 @@ app.get('/api/events', async (req: Request, res: Response) => {
   try {
     const { type, search } = req.query;
 
-    const query: Record<string, unknown> = { date: { $gte: startOfToday() } };
+    // Events that have fully ended are hidden; ongoing events still show
+    const query: Record<string, unknown> = { endDate: { $gte: now() } };
 
     if (typeof type === 'string' && (EVENT_TYPES as readonly string[]).includes(type)) {
       query.eventType = type;
@@ -220,7 +234,7 @@ app.get('/api/dashboard-stats', verifyToken, async (req: AuthRequest, res: Respo
     const [eventsCreated, eventsJoined, upcomingCreated, attendeeEmails] = await Promise.all([
       Event.countDocuments({ creatorEmail: email }),
       Event.countDocuments({ attendees: email }),
-      Event.countDocuments({ creatorEmail: email, date: { $gte: startOfToday() } }),
+      Event.countDocuments({ creatorEmail: email, endDate: { $gte: now() } }),
       Event.distinct('attendees'),
     ]);
 
@@ -268,8 +282,8 @@ app.post('/api/events/:id/join', verifyToken, async (req: AuthRequest, res: Resp
       return res.status(404).json({ message: 'Event not found' });
     }
 
-    if (event.date < startOfToday()) {
-      return res.status(400).json({ message: 'This event has already taken place.' });
+    if (event.endDate < now()) {
+      return res.status(400).json({ message: 'This event has already ended.' });
     }
 
     // Check if already joined
@@ -277,12 +291,24 @@ app.post('/api/events/:id/join', verifyToken, async (req: AuthRequest, res: Resp
       return res.status(400).json({ message: 'You have already joined this event.' });
     }
 
-    // $addToSet is atomic, so two quick clicks can never add the same email twice
-    const updatedEvent = await Event.findByIdAndUpdate(
-      eventId,
+    // One atomic update: refuses duplicates and a full event even when two requests race
+    const updatedEvent = await Event.findOneAndUpdate(
+      {
+        _id: eventId,
+        attendees: { $ne: userEmail },
+        $expr: { $lt: [{ $size: '$attendees' }, '$expectedVolunteers'] },
+      },
       { $addToSet: { attendees: userEmail } },
       { new: true }
     );
+
+    if (!updatedEvent) {
+      const latest = await Event.findById(eventId);
+      if (latest?.attendees.includes(userEmail)) {
+        return res.status(400).json({ message: 'You have already joined this event.' });
+      }
+      return res.status(409).json({ message: 'This event is full.' });
+    }
 
     res.status(200).json({ message: 'Successfully joined the event!', event: updatedEvent });
   } catch (error) {
@@ -310,6 +336,13 @@ app.put('/api/events/:id', verifyToken, async (req: AuthRequest, res: Response) 
     const { data, error } = validateEventInput(req.body, true);
     if (error || !data) {
       return res.status(400).json({ message: error });
+    }
+
+    // A partial update may change only one end of the time range, so check against the stored value
+    const finalStart = data.date ?? event.date;
+    const finalEnd = data.endDate ?? event.endDate;
+    if (finalEnd <= finalStart) {
+      return res.status(400).json({ message: 'Event end time must be after the start time.' });
     }
 
     event.set(data);
