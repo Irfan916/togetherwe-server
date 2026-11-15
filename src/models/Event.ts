@@ -23,6 +23,7 @@ const eventSchema = new Schema({
   date: { type: Date, required: true },
   endDate: { type: Date, required: true },
   creatorEmail: { type: String, required: true },
+  creatorName: { type: String, default: '' },
   attendees: [{ type: String }], // Array of user emails who joined
   expectedVolunteers: { type: Number, default: 50 }
 }, { timestamps: true });
