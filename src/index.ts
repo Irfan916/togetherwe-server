@@ -146,6 +146,16 @@ app.get('/', (req: Request, res: Response) => {
   res.status(200).json({ message: 'TogetherWe Server is running!' });
 });
 
+// Health check for deployment platforms and uptime monitors
+app.get('/api/health', (req: Request, res: Response) => {
+  const dbConnected = mongoose.connection.readyState === 1;
+  res.status(dbConnected ? 200 : 503).json({
+    status: dbConnected ? 'ok' : 'degraded',
+    database: dbConnected ? 'connected' : 'disconnected',
+    uptimeSeconds: Math.round(process.uptime()),
+  });
+});
+
 // Create Event Route (Private)
 app.post('/api/events', verifyToken, async (req: AuthRequest, res: Response) => {
   try {
@@ -238,11 +248,25 @@ app.get('/api/dashboard-stats', verifyToken, async (req: AuthRequest, res: Respo
       Event.distinct('attendees'),
     ]);
 
+    // BetterAuth stores registered users in the "user" collection of the same
+    // database; fall back to distinct attendees if it is not reachable.
+    let communityMembers = attendeeEmails.length;
+    try {
+      const registeredUsers = await mongoose.connection.db
+        ?.collection('user')
+        .countDocuments();
+      if (typeof registeredUsers === 'number' && registeredUsers > 0) {
+        communityMembers = registeredUsers;
+      }
+    } catch {
+      // Keep the attendee-based count.
+    }
+
     res.status(200).json({
       eventsCreated,
       eventsJoined,
       upcomingCreated,
-      communityMembers: attendeeEmails.length,
+      communityMembers,
     });
   } catch (error) {
     serverError(res, error, 'Dashboard stats failed:');
@@ -313,6 +337,34 @@ app.post('/api/events/:id/join', verifyToken, async (req: AuthRequest, res: Resp
     res.status(200).json({ message: 'Successfully joined the event!', event: updatedEvent });
   } catch (error) {
     serverError(res, error, 'Join event failed:');
+  }
+});
+
+// Leave Event (Private) - a volunteer can withdraw before the event ends
+app.post('/api/events/:id/leave', verifyToken, async (req: AuthRequest, res: Response) => {
+  try {
+    const eventId = req.params.id;
+    if (!isValidId(eventId)) {
+      return res.status(400).json({ message: 'Invalid Event ID' });
+    }
+
+    const updatedEvent = await Event.findOneAndUpdate(
+      { _id: eventId, attendees: req.user!.email },
+      { $pull: { attendees: req.user!.email } },
+      { new: true }
+    );
+
+    if (!updatedEvent) {
+      const event = await Event.findById(eventId);
+      if (!event) {
+        return res.status(404).json({ message: 'Event not found' });
+      }
+      return res.status(400).json({ message: 'You have not joined this event.' });
+    }
+
+    res.status(200).json({ message: 'You have left the event.', event: updatedEvent });
+  } catch (error) {
+    serverError(res, error, 'Leave event failed:');
   }
 });
 
