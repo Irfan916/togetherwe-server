@@ -16,7 +16,7 @@ let jwks: ReturnType<typeof createRemoteJWKSet> | null = null;
 
 const getJwks = () => {
   if (!jwks) {
-    jwks = createRemoteJWKSet(new URL(process.env.JWKS_URL as string));
+    jwks = createRemoteJWKSet(new URL((process.env.JWKS_URL as string).trim()));
   }
   return jwks;
 };
@@ -30,7 +30,7 @@ export const verifyToken = async (req: AuthRequest, res: Response, next: NextFun
   }
 
   try {
-    const issuer = process.env.AUTH_ISSUER as string;
+    const issuer = (process.env.AUTH_ISSUER as string).trim().replace(/\/$/, '');
 
     // BetterAuth signs with the issuer/audience set to its base URL
     const { payload } = await jwtVerify(token, getJwks(), {
