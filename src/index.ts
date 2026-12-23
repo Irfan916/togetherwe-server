@@ -153,6 +153,8 @@ app.get('/api/health', (req: Request, res: Response) => {
     status: dbConnected ? 'ok' : 'degraded',
     database: dbConnected ? 'connected' : 'disconnected',
     uptimeSeconds: Math.round(process.uptime()),
+    authIssuer: process.env.AUTH_ISSUER ?? null,
+    jwksUrl: process.env.JWKS_URL ?? null,
   });
 });
 
