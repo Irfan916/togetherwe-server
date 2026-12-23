@@ -37,7 +37,7 @@ This repository contains the backend server responsible for event management, da
 | JWKS       | Public-key discovery for JWT verification |
 | dotenv     | Environment variable management           |
 
-> **Authentication status:** The current backend contains JWT verification middleware. A complete authentication provider, such as BetterAuth, must be configured separately if it has not already been implemented.
+> **Authentication:** BetterAuth runs in the Next.js client and issues JWTs; this server verifies them against the client's JWKS endpoint (`JWKS_URL`) with issuer/audience checks (`AUTH_ISSUER`).
 
 ## 📁 Project Structure
 
@@ -151,6 +151,8 @@ The following endpoints are based on the current backend API structure. Verify r
 | PUT    | `/api/events/:id`      | Update an event                                   |
 | DELETE | `/api/events/:id`      | Delete an event                                   |
 | GET    | `/api/dashboard-stats` | Retrieve dashboard statistics                     |
+| POST   | `/api/events/:id/leave` | Leave an event you joined                        |
+| GET    | `/api/health`          | Health check (database + uptime)                  |
 
 ### Authentication
 
@@ -164,7 +166,7 @@ Authorization: Bearer YOUR_JWT_TOKEN
 
 The token must be signed by a trusted issuer and satisfy the requirements enforced by the authentication middleware.
 
-A running Express server does not necessarily mean JWT issuance is configured. If the authentication provider has not been implemented, configure it before attempting to test protected endpoints with real authentication.
+Tokens are issued by the client's BetterAuth JWT plugin (`GET /api/auth/token` with a session cookie) and verified here via the client's `/api/auth/jwks`. The creator of an event always comes from the verified token, never from the request body.
 
 ### Example: Create an Event
 
@@ -180,15 +182,16 @@ The event data is expected to contain fields such as:
 {
   "title": "Community Cleanup",
   "description": "A community initiative to clean and improve our local environment.",
-  "type": "Environment",
+  "eventType": "Cleanup",
   "thumbnail": "https://example.com/event-image.jpg",
-  "location": "Community Center",
+  "location": "Dhanmondi, Dhaka",
   "date": "2027-01-15T09:00:00.000Z",
-  "creatorEmail": "organizer@example.com"
+  "endDate": "2027-01-15T12:00:00.000Z",
+  "expectedVolunteers": 50
 }
 ```
 
-This is an illustrative payload. Use the exact property names and validation rules defined in your backend implementation.
+`eventType` must be one of Cleanup, Plantation, Donation, Blood Donation, Charity, Food Distribution, Others. `date` must be in the future and `endDate` after `date`; invalid input returns `400` with a message.
 
 ### Example: Retrieve Upcoming Events
 
@@ -212,7 +215,18 @@ POST /api/events/:id/join
 
 Replace `:id` with the event's actual MongoDB document ID.
 
-A valid authentication token may be required. The server should associate the joining user with the selected event and prevent duplicate registrations.
+A valid JWT is required. Joining is atomic: duplicate joins and joins to a full event are refused. `POST /api/events/:id/leave` withdraws the user again.
+
+## 🌱 Seed Starter Events
+
+```bash
+npm run seed
+```
+
+Inserts eight starter community events (winter clothes, plantation, cleanup, blood
+donation, food distribution, charity, blanket distribution, learning camp) with dates
+relative to today, so Upcoming Events is never empty on a fresh deployment. Safe to run
+repeatedly — existing titles are updated, not duplicated.
 
 ## 🗄️ Database
 
