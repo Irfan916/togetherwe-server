@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: togetherwe-server
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      - key: MONGODB_URI
+        sync: false
+      - key: CLIENT_URL
+        sync: false
+      - key: AUTH_ISSUER
+        sync: false
+      - key: JWKS_URL
+        sync: false
